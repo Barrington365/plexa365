@@ -1,0 +1,13 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {createHash,randomBytes} from 'node:crypto';import {handlePresentation} from './server.mjs';
+const token=randomBytes(32).toString('base64url'),sha=x=>createHash('sha256').update(x).digest('hex'),data=Buffer.from('example media');
+const asset={bytes:data.length,name:'proposal.pptx',chunks:[{key:'chunk',bytes:data.length,sha256:sha(data)}]};
+const manifest={tokenHash:sha(token),expiresAt:new Date(Date.now()+86400000).toISOString(),video:asset,powerpoint:asset,poster:asset};
+const store={get:async(k)=>k==='bet365/manifest'?manifest:data};
+const req=(path,opts={})=>new Request('https://planetsport.studio/review/bet365'+path,opts);const cookie={'cookie':'__Secure-bet365-review='+token};
+test('no anonymous media or manifest disclosure',async()=>{for(const p of ['/video','/poster','/powerpoint?part=0','/manifest'])assert.equal((await handlePresentation(req(p),store)).status,401);});
+test('private link exchange requires matching origin and valid key',async()=>{assert.equal((await handlePresentation(req('/unlock',{method:'POST',body:JSON.stringify({key:token})}),store)).status,403);const r=await handlePresentation(req('/unlock',{method:'POST',headers:{origin:'https://planetsport.studio'},body:JSON.stringify({key:token})}),store);assert.equal(r.status,204);assert.match(r.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);});
+test('authorized media uses correct byte ranges',async()=>{const r=await handlePresentation(req('/video',{headers:{...cookie,range:'bytes=2-5'}}),store);assert.equal(r.status,206);assert.equal(await r.text(),'ampl');assert.equal(r.headers.get('content-range'),'bytes 2-5/13');assert.match(r.headers.get('cache-control'),/no-store/);});
+test('malformed, suffix, out of range requests',async()=>{assert.equal((await handlePresentation(req('/video',{headers:{...cookie,range:'bytes=99-100'}}),store)).status,416);const r=await handlePresentation(req('/video',{headers:{...cookie,range:'bytes=-5'}}),store);assert.equal(await r.text(),'media');});
+test('PowerPoint parts are protected and exact',async()=>{const r=await handlePresentation(req('/powerpoint?part=0',{headers:cookie}),store);assert.equal(await r.text(),'example media');assert.equal((await handlePresentation(req('/powerpoint?part=999',{headers:cookie}),store)).status,400);});
+test('revocation applies to page and media',async()=>{const s={get:async()=>({...manifest,revoked:true})};assert.equal((await handlePresentation(req('/video',{headers:cookie}),s)).status,404);});
+test('expired links rejected',async()=>{const s={get:async()=>({...manifest,expiresAt:'2000-01-01'})};assert.equal((await handlePresentation(req(''),s)).status,404);});

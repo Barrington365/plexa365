@@ -18,6 +18,8 @@ const PUBLIC_PATHS = [
   "/api/auth/forgot-password",
   "/api/auth/reset-password",
   "/api/auth/logout",
+  // Reviewer access is enforced by the dedicated function for page and media.
+  "/review/bet365",
   "/api/player",
   "/embed/video",
   "/player",
